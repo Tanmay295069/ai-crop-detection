@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useTransition } from "react";
 import {
   Upload,
   Camera,
@@ -16,12 +16,24 @@ import {
   Sun,
   Moon,
   Sparkles,
-  ChevronDown
+  ChevronDown,
+  RefreshCw,
+  ArrowRight
 } from "lucide-react";
 import { translations, Language } from "@/data/translations";
 import { sampleCrops, SampleCrop } from "@/data/samples";
 import { exportDiagnosticPdf, DiagnosticReportData } from "@/utils/pdfExport";
 import { validateImageFile, optimizeAndValidateImage } from "@/utils/imageOptimizer";
+
+interface LocalizedData {
+  diseaseName: string;
+  symptoms: string[];
+  immediateAction: string;
+  organicTreatment: string;
+  chemicalTreatment: string;
+  preventiveMeasures: string;
+  audioSummary?: string;
+}
 
 interface AnalysisResult {
   cropIdentified: string;
@@ -38,33 +50,9 @@ interface AnalysisResult {
   preventiveMeasures: string;
   audioSummary: string;
   translations?: {
-    en?: {
-      diseaseName: string;
-      symptoms: string[];
-      immediateAction: string;
-      organicTreatment: string;
-      chemicalTreatment: string;
-      preventiveMeasures: string;
-      audioSummary?: string;
-    };
-    hi?: {
-      diseaseName: string;
-      symptoms: string[];
-      immediateAction: string;
-      organicTreatment: string;
-      chemicalTreatment: string;
-      preventiveMeasures: string;
-      audioSummary?: string;
-    };
-    mr?: {
-      diseaseName: string;
-      symptoms: string[];
-      immediateAction: string;
-      organicTreatment: string;
-      chemicalTreatment: string;
-      preventiveMeasures: string;
-      audioSummary?: string;
-    };
+    en?: LocalizedData;
+    hi?: LocalizedData;
+    mr?: LocalizedData;
   };
 }
 
@@ -84,6 +72,10 @@ export default function Home() {
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
   const [areaInput, setAreaInput] = useState<number>(1);
   const [areaUnit, setAreaUnit] = useState<"acres" | "gunthas">("acres");
+
+  // Language Transition Loader State
+  const [isLanguageTransitioning, setIsLanguageTransitioning] = useState<boolean>(false);
+  const [transitionTargetLang, setTransitionTargetLang] = useState<string>("");
 
   // PDF dropdown state
   const [showPdfMenu, setShowPdfMenu] = useState<boolean>(false);
@@ -118,10 +110,26 @@ export default function Home() {
           setSelectedCrop(parsed.crop || "auto");
           setImagePreview(parsed.image || null);
           setSelectedSampleId(parsed.sampleId || null);
+
+          // If language was also saved in session, apply proper translation
+          const activeLanguage = savedLang || parsed.lang || "en";
+          if (parsed.result.translations && parsed.result.translations[activeLanguage]) {
+            const loc = parsed.result.translations[activeLanguage];
+            setResult({
+              ...parsed.result,
+              diseaseName: loc.diseaseName || parsed.result.diseaseName,
+              symptoms: loc.symptoms || parsed.result.symptoms,
+              immediateAction: loc.immediateAction || parsed.result.immediateAction,
+              organicTreatment: loc.organicTreatment || parsed.result.organicTreatment,
+              chemicalTreatment: loc.chemicalTreatment || parsed.result.chemicalTreatment,
+              preventiveMeasures: loc.preventiveMeasures || parsed.result.preventiveMeasures,
+              audioSummary: loc.audioSummary || parsed.result.audioSummary
+            });
+          }
         }
       }
-    } catch {
-      // Storage parse fallback
+    } catch (err) {
+      console.warn("Storage parse fallback:", err);
     }
 
     const handleOnline = () => setIsOffline(false);
@@ -163,7 +171,7 @@ export default function Home() {
     localStorage.setItem("krishidrishti_theme", newTheme);
   };
 
-  // Persist session
+  // Persist session with full translation cache
   useEffect(() => {
     if (result && imagePreview) {
       try {
@@ -174,42 +182,57 @@ export default function Home() {
             crop: selectedCrop,
             source: resultSource,
             image: imagePreview,
-            sampleId: selectedSampleId
+            sampleId: selectedSampleId,
+            lang
           })
         );
-      } catch {
-        // Storage limit protection
+      } catch (err) {
+        console.warn("Session storage limit reached:", err);
       }
     }
-  }, [result, selectedCrop, resultSource, imagePreview, selectedSampleId]);
+  }, [result, selectedCrop, resultSource, imagePreview, selectedSampleId, lang]);
 
-  // Language selection with DYNAMIC RESPONSE TRANSLATION
+  // Language selection with Professional Transition Loader & Session Caching
   const handleSetLang = (newLang: Language) => {
-    setLang(newLang);
-    localStorage.setItem("krishidrishti_lang", newLang);
+    if (newLang === lang) return;
+
+    // Trigger subtle transition spinner
+    const targetName = newLang === "hi" ? "हिंदी" : newLang === "mr" ? "मराठी" : "English";
+    setTransitionTargetLang(targetName);
+    setIsLanguageTransitioning(true);
 
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       setIsPlayingAudio(false);
     }
 
-    // Dynamically translate active diagnosis if translations exist
-    if (result && result.translations && result.translations[newLang]) {
-      const loc = result.translations[newLang]!;
-      setResult((prev) => {
-        if (!prev) return null;
-        return {
-          ...prev,
-          diseaseName: loc.diseaseName || prev.diseaseName,
-          symptoms: loc.symptoms || prev.symptoms,
-          immediateAction: loc.immediateAction || prev.immediateAction,
-          organicTreatment: loc.organicTreatment || prev.organicTreatment,
-          chemicalTreatment: loc.chemicalTreatment || prev.chemicalTreatment,
-          preventiveMeasures: loc.preventiveMeasures || prev.preventiveMeasures,
-          audioSummary: loc.audioSummary || prev.audioSummary
-        };
-      });
-    }
+    // Apply translation with a brief smooth transition delay (~220ms)
+    setTimeout(() => {
+      setLang(newLang);
+      localStorage.setItem("krishidrishti_lang", newLang);
+
+      // Dynamically translate active diagnosis if translations exist in session cache
+      if (result && result.translations) {
+        const loc = result.translations[newLang] || result.translations.en;
+        if (loc) {
+          setResult((prev) => {
+            if (!prev) return null;
+            return {
+              ...prev,
+              diseaseName: loc.diseaseName || prev.diseaseName,
+              symptoms: loc.symptoms || prev.symptoms,
+              immediateAction: loc.immediateAction || prev.immediateAction,
+              organicTreatment: loc.organicTreatment || prev.organicTreatment,
+              chemicalTreatment: loc.chemicalTreatment || prev.chemicalTreatment,
+              preventiveMeasures: loc.preventiveMeasures || prev.preventiveMeasures,
+              audioSummary: loc.audioSummary || prev.audioSummary
+            };
+          });
+        }
+      }
+
+      setIsLanguageTransitioning(false);
+    }, 220);
   };
 
   // Sample Selection (Real PlantVillage Photos)
@@ -355,7 +378,7 @@ export default function Home() {
     }
   };
 
-  // Reset
+  // Reset Inspection
   const handleReset = () => {
     setImagePreview(null);
     setSelectedSampleId(null);
@@ -426,15 +449,16 @@ export default function Home() {
               {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
 
-            {/* Language Switcher */}
-            <nav className={`flex items-center text-xs font-medium rounded-md border overflow-hidden ${
+            {/* Language Switcher with Subtle Active Indicator */}
+            <nav className={`flex items-center text-xs font-medium rounded-md border overflow-hidden relative ${
               isDark ? "border-[#202c24] bg-[#0e1411]" : "border-[#e5e7eb] bg-white"
             }`}>
               {(["en", "hi", "mr"] as Language[]).map((l) => (
                 <button
                   key={l}
                   onClick={() => handleSetLang(l)}
-                  className={`px-2.5 py-1 transition-colors ${
+                  disabled={isLanguageTransitioning}
+                  className={`px-2.5 py-1 transition-all ${
                     lang === l
                       ? isDark
                         ? "bg-[#18261e] text-emerald-400 font-semibold"
@@ -442,7 +466,7 @@ export default function Home() {
                       : isDark
                       ? "text-[#6b7280] hover:text-[#d1d5db]"
                       : "text-[#6b7280] hover:text-[#111827]"
-                  }`}
+                  } ${isLanguageTransitioning ? "opacity-60 cursor-wait" : ""}`}
                 >
                   {l === "en" ? "EN" : l === "hi" ? "हिंदी" : "मराठी"}
                 </button>
@@ -697,7 +721,27 @@ export default function Home() {
           </div>
 
           {/* Right Column: Diagnostic Intelligence Card (7 Cols) */}
-          <div ref={resultsRef} className="lg:col-span-7">
+          <div ref={resultsRef} className="lg:col-span-7 relative">
+            {/* Subtle Professional Language Transition Spinner Overlay */}
+            {isLanguageTransitioning && (
+              <div className={`absolute inset-0 z-30 rounded-lg flex flex-col items-center justify-center backdrop-blur-xs transition-opacity duration-150 ${
+                isDark ? "bg-[#090d0b]/80" : "bg-white/80"
+              }`}>
+                <div className={`flex items-center gap-2.5 px-4 py-2 rounded-full border shadow-sm ${
+                  isDark ? "bg-[#121a15] border-[#223128] text-emerald-400" : "bg-white border-[#e5e7eb] text-emerald-700"
+                }`}>
+                  <span className="w-3.5 h-3.5 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
+                  <span className="text-xs font-mono font-medium">
+                    {lang === "hi"
+                      ? "हिंदी में अनुवाद किया जा रहा है..."
+                      : lang === "mr"
+                      ? "मराठीत भाषांतर होत आहे..."
+                      : `Translating to ${transitionTargetLang}...`}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {result ? (
               <article className={`border rounded-lg p-5 sm:p-7 transition-colors ${
                 isDark ? "bg-[#0d1410] border-[#1c2620]" : "bg-white border-[#e5e7eb]"
